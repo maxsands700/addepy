@@ -15,6 +15,7 @@ htmlcov/
 test-results/
 live-queries/
 addepar-api-docs/
+addepar-context/
 
 # Build artifacts
 dist/

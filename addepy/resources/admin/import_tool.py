@@ -17,6 +17,7 @@ from ...constants import (
     AddeparImportType,
 )
 from ...exceptions import AddePyError, ValidationError
+from ...import_templates import ImportTemplate
 from ..base import BaseResource
 
 logger = logging.getLogger("addepy")
@@ -42,7 +43,7 @@ class ImportToolResource(BaseResource):
     def create_import(
         self,
         import_dataframe: Any,
-        import_type: AddeparImportType,
+        import_type: AddeparImportType | ImportTemplate,
         *,
         is_dry_run: bool = True,
         ignore_warnings: bool = False,
@@ -51,8 +52,9 @@ class ImportToolResource(BaseResource):
         Submit an import job to the Addepar Imports API.
 
         Args:
-            import_dataframe: CSV text/bytes, pathlib.Path, readable file, or pandas DataFrame.
-            import_type: Type of data being imported (e.g., 'ATTRIBUTES', 'TRANSACTIONS').
+            import_dataframe: CSV text/bytes, CSV path, readable file, or DataFrame.
+                With an ImportTemplate, also accepts records or a filled XLSX path.
+            import_type: Documented import type or a layout from IMPORT_TEMPLATES.
             is_dry_run: If True, performs validation without saving (default: True).
             ignore_warnings: If True, proceed despite warnings (default: False).
 
@@ -63,7 +65,14 @@ class ImportToolResource(BaseResource):
             ValidationError: If import_type is invalid.
             AddePyError: If import creation fails or no import ID is returned.
         """
-        normalized_type = import_type.upper()
+        template = None
+        if isinstance(import_type, ImportTemplate):
+            template = import_type
+            if template.import_type is None:
+                raise ValidationError("Addepar lists no API import type for this workbook")
+            normalized_type = template.import_type
+        else:
+            normalized_type = import_type.upper()
 
         # Validate import type
         if normalized_type not in ALL_VALID_IMPORT_TYPES:
@@ -88,7 +97,12 @@ class ImportToolResource(BaseResource):
 
         # Accept CSV without importing an optional dataframe dependency.
         if isinstance(import_dataframe, Path):
-            csv_payload = import_dataframe.read_text(encoding="utf-8-sig")
+            if import_dataframe.suffix.lower() == ".xlsx":
+                if template is None:
+                    raise ValueError("Select an ImportTemplate to read an XLSX workbook")
+                csv_payload = template.read_xlsx(import_dataframe)
+            else:
+                csv_payload = import_dataframe.read_text(encoding="utf-8-sig")
         elif isinstance(import_dataframe, bytes):
             csv_payload = import_dataframe.decode("utf-8-sig")
         elif isinstance(import_dataframe, str):
@@ -99,6 +113,8 @@ class ImportToolResource(BaseResource):
                 csv_payload = csv_payload.decode("utf-8-sig")
         elif callable(getattr(import_dataframe, "to_csv", None)):
             csv_payload = import_dataframe.to_csv(index=False)
+        elif template is not None:
+            csv_payload = template.to_csv(import_dataframe)
         else:
             raise TypeError(
                 "Import data must be CSV text, bytes, Path, readable file, or DataFrame"
@@ -195,7 +211,7 @@ class ImportToolResource(BaseResource):
     def execute_import(
         self,
         import_dataframe: Any,
-        import_type: AddeparImportType,
+        import_type: AddeparImportType | ImportTemplate,
         *,
         is_dry_run: bool = True,
         ignore_warnings: bool = False,
@@ -211,8 +227,8 @@ class ImportToolResource(BaseResource):
         get_import_status(), and get_import_results() into a single call.
 
         Args:
-            import_dataframe: CSV text/bytes, pathlib.Path, readable file, or pandas DataFrame.
-            import_type: Type of data being imported.
+            import_dataframe: An input supported by create_import().
+            import_type: Documented import type or a layout from IMPORT_TEMPLATES.
             is_dry_run: If True, performs validation without saving (default: True).
             ignore_warnings: If True, proceed despite warnings (default: False).
             initial_wait: Initial polling interval in seconds (default: 30).

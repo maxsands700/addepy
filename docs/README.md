@@ -12,7 +12,8 @@ SDK signatures and return shapes govern application code.
 | Views, synchronous queries, transactions, snapshots, investment data | [Portfolio](portfolio.md) | `client.portfolio` |
 | Entities, groups, positions, external IDs | [Ownership](ownership.md) | `client.ownership` |
 | Fees, schedules, billable portfolios, payouts | [Billing](billing.md) | `client.billing` |
-| Users, contacts, files, imports, reports, permissions, audit | [Admin](admin.md) | `client.admin` |
+| Prepare a CSV or import a filled Addepar workbook | [Import templates](import-templates.md) | `addepy.import_templates`, `client.admin.import_tool` |
+| Users, contacts, files, reports, permissions, audit | [Admin](admin.md) | `client.admin` |
 | Tests, packaging, live diagnostics | [Development](development.md) | CLI |
 
 ## Conventions

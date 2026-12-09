@@ -49,6 +49,28 @@ streamed responses. Disk downloads require an existing parent directory,
 preserve existing files, and leave no partial destination. Job results expire
 24 hours after creation.
 
+## Find portfolio jobs
+
+`client.portfolio.jobs.list_jobs()` and `iter_jobs()` accept a `filters` mapping.
+Use the filter names from Addepar's Jobs API. Values for `started_after`,
+`started_before`, `completed_after`, and `completed_before` are UTC timestamps.
+
+```python
+jobs = client.portfolio.jobs.list_jobs(
+    filters={
+        "creator": 22,
+        "job_type": "PORTFOLIO_QUERY",
+        "status": "Completed",
+        "completed_after": "2026-12-01T00:00:00Z",
+    },
+    limit=50,
+)
+```
+
+Use `job_id` for a specific job, `credential_id` for the submitting credential,
+`view_id` for a saved portfolio view, and `perspective_id` for the entity or
+group on which a job ran. [Addepar Jobs guide](https://developers.addepar.com/docs/jobs)
+
 ## Portfolio builders and aliases
 
 Prefix: `client.portfolio.jobs`. All submissions POST `/jobs`.

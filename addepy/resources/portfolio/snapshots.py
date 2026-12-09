@@ -484,3 +484,18 @@ class SnapshotsResource(BaseResource):
         relationship = data.get("data", {})
         logger.debug(f"Retrieved position relationship for snapshot {snapshot_id}")
         return relationship
+
+    def get_snapshot_files(self, snapshot_id: str) -> Dict[str, Any]:
+        """Return attachment visibility, management permissions and file metadata."""
+        return self._get(f"/snapshots/{snapshot_id}/files").json()["data"]
+
+    def attach_snapshot_file(self, snapshot_id: str, file_id: str) -> None:
+        """Attach an existing file to a snapshot or valuation."""
+        self._post(
+            f"/snapshots/{snapshot_id}/files",
+            json={"data": {"id": file_id, "type": "files"}},
+        )
+
+    def detach_snapshot_file(self, snapshot_id: str, file_id: str) -> None:
+        """Remove the file association from this snapshot or valuation."""
+        self._delete(f"/snapshots/{snapshot_id}/files/{file_id}")

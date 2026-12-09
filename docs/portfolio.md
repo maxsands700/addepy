@@ -78,6 +78,21 @@ Bulk creation takes flat dictionaries using `type` instead of `transaction_type`
 bulk updates take `{"id": ..., ...attributes}`. Create/update/delete batches
 require 1–500 entries. Snapshot/valuation CRUD uses `snapshots`, not this resource.
 
+A contribution can allocate its `amount` across `contribution_generic`,
+`contribution_investment`, `contribution_management_fee`, and
+`contribution_expense`. Pass the components as attributes on create or update.
+When itemizing a contribution, the components should sum to `amount`.
+Addepar also lists qualified and non-qualified distribution components.
+[Transactions](https://developers.addepar.com/docs/transactions) and
+[supported transaction types](https://developers.addepar.com/docs/transaction-types).
+
+```python
+client.portfolio.transactions.create_transaction(
+    "contribution", "USD", "2026-11-30", owner_id="22", owned_id="34",
+    amount=1000, contribution_investment=950, contribution_management_fee=50,
+)
+```
+
 Query columns are strings, e.g. `["trade_date", "value"]`. Scope and dates follow
 Analysis query rules. Optional keywords: `filters`, `sorting`, `limit`,
 `external_ids`, `include_online_valuations=False`, `include_unverified=False`,
@@ -102,6 +117,9 @@ Analysis query rules. Optional keywords: `filters`, `sorting`, `limit`,
 | `get_snapshot_owner_relationship(snapshot_id)` | GET `/snapshots/{snapshot_id}/relationships/owner` | Identifier |
 | `get_snapshot_owned_relationship(snapshot_id)` | GET `/snapshots/{snapshot_id}/relationships/owned` | Identifier |
 | `get_snapshot_position_relationship(snapshot_id)` | GET `/snapshots/{snapshot_id}/relationships/position` | Identifier |
+| `get_snapshot_files(snapshot_id)` | GET `/snapshots/{snapshot_id}/files` | Attachment visibility, management permissions, and `items` |
+| `attach_snapshot_file(snapshot_id, file_id)` | POST `/snapshots/{snapshot_id}/files` | `None` |
+| `detach_snapshot_file(snapshot_id, file_id)` | DELETE `/snapshots/{snapshot_id}/files/{file_id}` | `None` |
 
 Types: `snapshot` or `valuation`. Optional creation keywords: `units`, `comment`,
 `price_factor`, `accrued_income_per_unit`, `knowledge_date`. Server asset semantics
@@ -114,6 +132,32 @@ Single/bulk updates support `amount`, `currency`, `units`, `comment`,
 `price_factor`, `accrued_income_per_unit`. Omission preserves a field; explicit
 `None` clears it. Dates, type, and relationships are immutable through these
 builders. All bulk methods require 1–500 entries.
+
+Attachment methods operate on existing file IDs and require snapshot access and
+Files edit permissions. The snapshot guide specifies the `files` relationship
+type and omits the POST body. The SDK uses the file linkage shown in the
+transaction attachment example. [Snapshot attachments](https://developers.addepar.com/docs/snapshots#manage-snapshot-file-attachments)
+and [transaction attachments](https://developers.addepar.com/docs/transactions#manage-transaction-file-attachments).
+
+## Valuation events
+
+`client.portfolio.valuation_events.create_valuation_event(...)` calls
+`POST /valuation_events`. Addepar applies a decimal estimated return to eligible
+positions in a value-based investment and creates valuations for those positions.
+The firm must enable knowledge dates. Supply `is_estimate=False` for final
+valuations or omit the argument to use Addepar’s default of `True`.
+[Valuation Events](https://developers.addepar.com/docs/valuation-events).
+
+```python
+event = client.portfolio.valuation_events.create_valuation_event(
+    event_name="November estimate",
+    investment_id=123,
+    trade_date="2026-11-30",
+    knowledge_date="2026-12-04",
+    estimated_return=0.05,
+)
+valuations = event["attributes"]["valuations"]
+```
 
 ## Attribute discovery
 

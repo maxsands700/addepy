@@ -120,18 +120,20 @@ def test_schedule_replacement_sends_all_fee_associations():
     }
 
 
-def test_fee_relationship_replace_and_remove_all_are_distinct():
+def test_fee_relationship_writes_send_selected_ids():
     client = FakeClient()
     schedules = FeeSchedulesResource(client)
     schedules.add_fees("6", ["1"])
     schedules.replace_fees("6", ["2"])
-    schedules.remove_fees("6")
+    schedules.remove_fees("6", ["3", "4"])
     assert [call[0] for call in client.calls] == ["POST", "PUT", "DELETE"]
     assert all(
         call[1] == "/fee_schedules/6/relationships/fees" for call in client.calls
     )
     assert client.calls[1][2]["json"] == {"data": [{"type": "fees", "id": "2"}]}
-    assert client.calls[2][2]["json"] is None
+    assert client.calls[2][2]["json"] == {
+        "data": [{"type": "fees", "id": "3"}, {"type": "fees", "id": "4"}]
+    }
 
 
 def test_billable_portfolio_legacy_scalar_id_and_new_payout_parameter():

@@ -6,7 +6,7 @@ Python 3.10+; CI covers 3.10–3.14. From the repository root:
 
 ```bash
 python -m venv .venv
-.venv/bin/python -m pip install -e '.[dev,dataframe]'
+.venv/bin/python -m pip install -e '.[dev,dataframe,excel]'
 .venv/bin/python -m pytest
 .venv/bin/ruff check addepy tests
 .venv/bin/python -m build

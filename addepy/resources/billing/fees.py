@@ -72,13 +72,15 @@ def _validate_fee_write(resource: Mapping[str, Any], *, create: bool = False) ->
 
 
 def _schedule_resources(
-    schedules: Sequence[Mapping[str, Any]], *, require_id: bool = False
+    schedules: Sequence[Mapping[str, Any]], *, replacing: bool = False
 ) -> List[Dict[str, Any]]:
-    resources = _bulk_data(schedules, "fee_schedules", require_id=require_id)
+    resources = _bulk_data(schedules, "fee_schedules", require_id=replacing)
     for resource in resources:
         fees = (resource.get("relationships") or {}).get("fees") or {}
         data = fees.get("data")
-        if not isinstance(data, list) or not data:
+        if not isinstance(data, list):
+            raise ValueError("Fee associations must contain a data array")
+        if not data and not replacing:
             raise ValueError("Each fee schedule requires at least one fee association")
         for fee in data:
             if (
@@ -273,8 +275,10 @@ class FeeSchedulesResource(BaseResource):
         )
 
     @staticmethod
-    def _fees(fee_ids: Sequence[str]) -> Dict[str, Any]:
-        if not fee_ids:
+    def _fees(fee_ids: Sequence[str], *, allow_empty: bool = False) -> Dict[str, Any]:
+        if isinstance(fee_ids, (str, bytes)):
+            raise ValueError("Pass a sequence of fee IDs")
+        if not fee_ids and not allow_empty:
             raise ValueError("At least one fee association is required")
         return {
             "fees": {"data": [{"type": "fees", "id": str(value)} for value in fee_ids]}
@@ -310,13 +314,19 @@ class FeeSchedulesResource(BaseResource):
     def replace_fee_schedule(
         self, schedule_id: str, attributes: Mapping[str, Any], fee_ids: Sequence[str]
     ) -> Dict[str, Any]:
-        """PUT all attributes and fee associations; this is a full replacement."""
+        """Replace the schedule and its caller-visible fees.
+
+        An empty selection is valid when every existing fee is hidden from the caller.
+        """
         return _single_data(
             self._put(
                 f"/fee_schedules/{schedule_id}",
                 json={
                     "data": _resource(
-                        "fee_schedules", attributes, schedule_id, self._fees(fee_ids)
+                        "fee_schedules",
+                        attributes,
+                        schedule_id,
+                        self._fees(fee_ids, allow_empty=True),
                     )
                 },
             )
@@ -328,7 +338,7 @@ class FeeSchedulesResource(BaseResource):
         """PUT complete JSON:API resources with id, attributes and fee relationships."""
         return self._put(
             "/fee_schedules",
-            json={"data": _schedule_resources(schedules, require_id=True)},
+            json={"data": _schedule_resources(schedules, replacing=True)},
         ).json()["data"]
 
     def delete_fee_schedule(self, schedule_id: str) -> None:
@@ -364,6 +374,9 @@ class FeeSchedulesResource(BaseResource):
             json=self._fees(fee_ids)["fees"],
         )
 
-    def remove_fees(self, schedule_id: str) -> None:
-        """Remove all fee associations, as specified by this endpoint."""
-        self._delete(f"/fee_schedules/{schedule_id}/relationships/fees")
+    def remove_fees(self, schedule_id: str, fee_ids: Sequence[str]) -> None:
+        """Remove the specified fees. The schedule must retain at least one fee."""
+        self._delete(
+            f"/fee_schedules/{schedule_id}/relationships/fees",
+            json=self._fees(fee_ids)["fees"],
+        )

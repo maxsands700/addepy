@@ -1,7 +1,7 @@
 """Transactions resource for the Addepar API."""
 import logging
 from copy import deepcopy
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional, Union, get_args
 
 import requests
 
@@ -11,85 +11,7 @@ from ..query import QueryInput, query_parameters
 
 logger = logging.getLogger("addepy")
 
-# All supported transaction types
-TRANSACTION_TYPES = {
-    "account_fee",
-    "account_fee_advisor",
-    "account_fee_bank",
-    "account_fee_custodian",
-    "account_fee_management",
-    "account_fee_professional",
-    "account_fee_reimbursement",
-    "account_fee_reimbursement_advisor",
-    "account_fee_reimbursement_bank",
-    "account_fee_reimbursement_custodian",
-    "account_fee_reimbursement_management",
-    "account_fee_reimbursement_professional",
-    "adjustment",
-    "buy",
-    "capital_call",
-    "cash_dividend",
-    "cash_in_lieu",
-    "change_in_unrealized_gain",
-    "commitment",
-    "commitment_reduction",
-    "contribution",
-    "conversion",
-    "corporate_action",
-    "cost_adjustment",
-    "cover_short",
-    "deposit",
-    "distribution",
-    "exercise_call",
-    "exercise_put",
-    "expense",
-    "expense_allocated",
-    "expiration",
-    "fee",
-    "fee_reimbursement",
-    "fund_redemption",
-    "gain",
-    "generic_flow",
-    "inception",
-    "income",
-    "income_allocated",
-    "interest_expense",
-    "interest_income",
-    "journal_in",
-    "journal_out",
-    "loan_issued",
-    "loan_taken",
-    "lookthrough_adjustment",
-    "mark_to_market",
-    "node_fee",
-    "payment_made_in_lieu_of_dividend",
-    "payment_received_in_lieu_of_dividend",
-    "proceeds_adjustment",
-    "recalled_contribution",
-    "redemption",
-    "reinvestment",
-    "sell",
-    "sell_short",
-    "snapshot",
-    "spinoff",
-    "stock_dividend",
-    "stock_reverse_split",
-    "stock_split",
-    "tax",
-    "tax_refund",
-    "tax_withholding",
-    "tax_withholding_refund",
-    "transfer",
-    "transfer_in",
-    "transfer_out",
-    "unfunded_adjustment",
-    "valuation",
-    "withdrawal",
-    "write_option",
-    "written_exercise_call",
-    "written_exercise_put",
-    "written_expiration",
-}
+TRANSACTION_TYPES = set(get_args(TransactionType))
 
 
 class TransactionsResource(BaseResource):
@@ -165,7 +87,7 @@ class TransactionsResource(BaseResource):
             owner_id: ID of the owning entity. Omit for account/node fees when
                 the cash position is unknown; the owner relationship is omitted.
             owned_id: ID of the owned entity (security).
-            amount: Transaction value. Required for valuations and value-based assets.
+            amount: Transaction value. Required for contributions and other value-based flows.
             units: Number of shares. Required for share-based assets.
             cash_position_id: Optional ID of the cash position.
             new_owner_id: Receiving owner entity for a transfer.

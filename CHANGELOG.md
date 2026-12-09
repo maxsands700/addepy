@@ -2,6 +2,37 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.0.0] - 2026-12-09
+
+Compared the 2026-10-29 documentation snapshot with the Addepar index on
+2026-12-08. Seven pages changed, three were added, and all 61 previous pages
+are still listed. Audit, Client Portal, and Import Tool matched the snapshot.
+[Addepar documentation index](https://developers.addepar.com/llms.txt)
+
+| Updated guides | New guides |
+| --- | --- |
+| Fees, Fee Schedules, Billable Portfolios | Payout Recipients, Payout Rules |
+| Jobs, Snapshots, Transactions, Supported transaction types | Valuation Events |
+
+- Billable portfolios can update performance tracking settings. Billing now
+  documents performance and benchmark fee inputs, team permissions, and the
+  existing payout recipient and rule methods. Billing filter attributes are
+  discoverable with `usage="billing_filter"`. [Billing guide](docs/billing.md)
+- **Fee removal migration.** Pass the fee IDs to unlink to
+  `client.billing.fee_schedules.remove_fees(schedule_id, fee_ids)`. Addepar
+  now requires those IDs in the DELETE body. A full schedule replacement can
+  submit an empty visible selection when every existing fee is hidden.
+  [Addepar Fee Schedules](https://developers.addepar.com/docs/fee-schedules#delete-fee-association-with-fee-schedule)
+- Create valuation events and manage snapshot file attachments through
+  `client.portfolio`. The transactions reference covers contribution
+  components and routes snapshot and valuation writes through
+  `client.portfolio.snapshots`. [Portfolio guide](docs/portfolio.md)
+- Filter portfolio job listings by status, type, job ID, creator, credential,
+  view, perspective, or start and completion times. [Jobs guide](docs/jobs.md)
+- Prepare import CSVs from records or filled Excel workbooks using 27 template
+  layouts. Of these, 23 map to the 21 documented API import types. All layouts
+  support local CSV preparation. [Import templates](docs/import-templates.md)
+
 ## [1.1.0] - 2026-10-29
 
 ### Added

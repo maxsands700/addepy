@@ -56,7 +56,6 @@ VALID_POST_IMPORT_TYPES: Set[str] = {
     "TARGET_ALLOCATIONS",
     "TOTAL_OUTSTANDING_SHARES",
     "TRANSACTIONS",
-    "DELETE_TRANSACTIONS",
     "VALUES_AND_FLOWS",
 }
 
@@ -132,6 +131,14 @@ MatchingType = Literal["PATH", "PDN"]
 # Snapshot type
 SnapshotType = Literal["snapshot", "valuation"]
 
+# Performance tracking on a billable portfolio
+PerformanceStartDateMode = Literal[
+    "NEXT_PERIOD_THEN_PRIOR_BILLS",
+    "PERIOD_START_ALWAYS",
+    "CUSTOM_THEN_PRIOR_BILLS",
+    "CUSTOM_ALWAYS",
+]
+
 # User login method
 LoginMethod = Literal["email_password", "saml"]
 
@@ -164,6 +171,7 @@ AttributeUsage = Literal[
     "columns",
     "groupings",
     "filters",
+    "billing_filter",
     "position_custom_attributes",
     "entity_custom_attributes",
     "entity_attributes",
@@ -180,7 +188,7 @@ AttributeOutputType = Literal[
     "Number",
 ]
 
-# Transaction type (all 76 supported types)
+# Types accepted when creating a transaction.
 TransactionType = Literal[
     "account_fee",
     "account_fee_advisor",
@@ -239,7 +247,6 @@ TransactionType = Literal[
     "reinvestment",
     "sell",
     "sell_short",
-    "snapshot",
     "spinoff",
     "stock_dividend",
     "stock_reverse_split",
@@ -252,7 +259,6 @@ TransactionType = Literal[
     "transfer_in",
     "transfer_out",
     "unfunded_adjustment",
-    "valuation",
     "withdrawal",
     "write_option",
     "written_exercise_call",

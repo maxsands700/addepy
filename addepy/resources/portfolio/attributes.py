@@ -101,7 +101,7 @@ class AttributesResource(BaseResource):
                 "Holding Details", "Performance Metrics").
             usage: Filter by usage. One of: "columns", "groupings", "filters",
                 "position_custom_attributes", "entity_custom_attributes",
-                "entity_attributes".
+                "entity_attributes", "billing_filter".
             output_type: Filter by output type. One of: "Word", "Boolean",
                 "Percent", "Date", "Currency", "List", "Number".
             limit: Maximum number of items to return (default: 10,000).

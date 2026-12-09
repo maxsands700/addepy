@@ -17,6 +17,7 @@ from .snapshots import SnapshotsResource
 from .transactions import TransactionsResource
 from .transaction_jobs import TransactionJobsResource
 from .underlying_assets import UnderlyingAssetsResource
+from .valuation_events import ValuationEventsResource
 
 
 class PortfolioNamespace:
@@ -57,6 +58,7 @@ class PortfolioNamespace:
         self._transactions: Optional[TransactionsResource] = None
         self._transaction_jobs: Optional[TransactionJobsResource] = None
         self._underlying_assets: Optional[UnderlyingAssetsResource] = None
+        self._valuation_events: Optional[ValuationEventsResource] = None
 
     @property
     def analysis(self) -> AnalysisResource:
@@ -149,6 +151,13 @@ class PortfolioNamespace:
             self._underlying_assets = UnderlyingAssetsResource(self._client)
         return self._underlying_assets
 
+    @property
+    def valuation_events(self) -> ValuationEventsResource:
+        """Access valuation events for value-based investments."""
+        if self._valuation_events is None:
+            self._valuation_events = ValuationEventsResource(self._client)
+        return self._valuation_events
+
 
 __all__ = [
     "PortfolioNamespace",
@@ -165,4 +174,5 @@ __all__ = [
     "TransactionsResource",
     "TransactionJobsResource",
     "UnderlyingAssetsResource",
+    "ValuationEventsResource",
 ]

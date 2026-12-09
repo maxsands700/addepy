@@ -49,6 +49,34 @@ def client_for(fixtures):
     return client, session
 
 
+def test_portfolio_job_filters_are_preserved_across_pages():
+    jobs = [{"type": "jobs", "id": str(i)} for i in range(2)]
+    client, session = client_for(
+        [
+            (200, {"data": jobs[:1], "links": {"next": "/v1/jobs?page[number]=2"}}),
+            (200, {"data": jobs[1:], "links": {"next": None}}),
+        ]
+    )
+    filters = {
+        "creator": 22,
+        "credential_id": 5,
+        "perspective_id": 135,
+        "job_type": "PORTFOLIO_QUERY",
+        "status": "In Progress",
+        "started_after": "2026-12-04T00:00:00Z",
+    }
+    with client:
+        assert client.portfolio.jobs.list_jobs(filters=filters, page_limit=1) == jobs
+
+    first_page = {f"filter[{key}]": value for key, value in filters.items()}
+    first_page["page[limit]"] = 1
+    assert [call[2]["params"] for call in session.calls] == [
+        first_page,
+        {**first_page, "page[number]": "2"},
+    ]
+    assert all(url.endswith("/api/v1/jobs") for _, url, _ in session.calls)
+
+
 def test_portfolio_query_uses_documented_job_envelope_and_preserves_exported_query():
     query = {
         "data": {

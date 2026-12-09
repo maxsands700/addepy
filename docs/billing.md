@@ -23,6 +23,13 @@ Read options: `include="fee_schedules"`; collections accept `limit` and
 `page_limit` (max 500). Page iterators accept `max_pages`, not an item limit.
 Item/list helpers omit top-level `included`; use full documents for expansions.
 
+```python
+document = client.billing.fees.get_fee(
+    fee_id, include="fee_schedules", full_document=True
+)
+schedules = document.get("included", [])
+```
+
 Single creation accepts an attribute dictionary and submits a one-item array.
 Bulk creation/replacement accepts JSON:API resources: `{"attributes": {...}}`,
 with `id` required for replacement; `type="fees"` may be omitted. Both require
@@ -30,12 +37,33 @@ with `id` required for replacement; `type="fees"` may be omitted. Both require
 `relationships.fee_schedules` is read-only. Manage assignments through schedules.
 Other attributes and relationship keys pass through.
 
+For firms with performance billing enabled, `create_fee` and `replace_fee`
+accept `fee_structure="PERFORMANCE"` or `"BENCHMARK"`. Supply the rate tiers,
+total return settings and time-weighted return settings in the attributes.
+Benchmark fees also require an integer `benchmark_id`. [Addepar Fees](https://developers.addepar.com/docs/fee-rules)
+
 ```python
-document = client.billing.fees.get_fee(
-    fee_id, include="fee_schedules", full_document=True
-)
-schedules = document.get("included", [])
+fee = client.billing.fees.create_fee({
+    "name": "Performance participation",
+    "fee_structure": "PERFORMANCE",
+    "scaling": "EVEN",
+    "rate_calculation": "TOP",
+    "rate_tiers": [{"lower_bound": 0.0, "rate": 0.10}],
+    "total_return_settings": {
+        "valuation_adjustment_type": "ADJUSTED_VALUE", "accrual_type": "ALL",
+        "currency": "USD",
+    },
+    "twr_settings": {
+        "valuation_adjustment_type": "ADJUSTED_VALUE", "accrual_type": "ALL",
+        "bucketed": "ONE_MONTH",
+    },
+})
 ```
+
+To find attributes available for billing filters, call
+`client.portfolio.attributes.iter_attributes(usage="billing_filter")`. Pass the
+filter structure in the applicable fee attribute, such as `billable_asset_filters`,
+`rate_tier_asset_filters`, or `margin_filter`. [Addepar billing filters](https://developers.addepar.com/docs/fee-rules#filters)
 
 ## Fee schedules — `client.billing.fee_schedules`
 
@@ -54,11 +82,10 @@ schedules = document.get("included", [])
 | `get_fee_relationships(schedule_id)` | GET `/fee_schedules/{id}/relationships/fees` | Fee identifier list |
 | `add_fees(schedule_id, fee_ids)` | POST `/fee_schedules/{id}/relationships/fees` | `None` |
 | `replace_fees(schedule_id, fee_ids)` | PUT `/fee_schedules/{id}/relationships/fees` | `None` |
-| `remove_fees(schedule_id)` | DELETE `/fee_schedules/{id}/relationships/fees` | `None`; removes all associations |
+| `remove_fees(schedule_id, fee_ids)` | DELETE `/fee_schedules/{id}/relationships/fees` | `None` |
 
 Reads mirror fee options with `include="fees"`; page size max 500.
-Creation submits an array; singular helpers build the envelope. Create/replace
-requires at least one fee. Complete flat-fee and schedule creation:
+Create a fee, then pass its ID when creating the schedule.
 
 ```python
 billing = client.billing
@@ -91,8 +118,15 @@ schedule = billing.fee_schedules.create_fee_schedule(
 Bulk items contain `attributes` plus
 `relationships.fees.data=[{"type": "fees", "id": fee_id}]`.
 `type="fee_schedules"` may be omitted; replacement additionally requires `id`.
-Supply all retained attributes and fees on PUT. Empty `add_fees` and
-`replace_fees` fail locally; use `remove_fees` to clear associations.
+Supply all retained attributes and visible fees on PUT. When team permissions
+are enabled, Addepar preserves inaccessible fees. A full update of a schedule
+whose fees are all hidden can use an empty visible fee list. Schedules also
+accept `min_max_fee_proration_enabled` to prorate minimum and maximum fees.
+
+Pass the IDs to unlink to `remove_fees(schedule_id, fee_ids)`. Earlier SDK
+versions accepted just the schedule ID. Relationship writes require a nonempty
+list of fee IDs, and the schedule must retain a visible fee if it had one.
+[Addepar fee schedule relationships](https://developers.addepar.com/docs/fee-schedules#delete-fee-association-with-fee-schedule)
 
 ## Billable portfolios — `client.billing.billable_portfolios`
 
@@ -104,6 +138,7 @@ Supply all retained attributes and fees on PUT. Empty `add_fees` and
 | `create_billable_portfolios(portfolios)` | POST `/billable_portfolios` | List |
 | `update_fee_schedule(billable_portfolio_id, fee_schedule_id)` | PATCH `/billable_portfolios/{id}/relationships/fee_schedules` | `None` |
 | `update_fee_schedules(schedules)` | PATCH `/billable_portfolios/relationships/fee_schedules` | `None` |
+| `update_performance_settings(portfolio_id, performance_start_date_mode, *, custom_start_date=None)` | PATCH `/billable_portfolios/{id}/performance_settings` | `None` |
 | `archive_billable_portfolio(billable_portfolio_id)` | DELETE `/billable_portfolios/{id}/relationships/fee_schedules` | `None` |
 | `archive_billable_portfolios(portfolio_ids)` | DELETE `/billable_portfolios/relationships/fee_schedules` | `None` |
 | `update_payout_rule(portfolio_id, rule_id)` | PATCH `/billable_portfolios/{id}/relationships/payout_rule` | `None` |
@@ -115,6 +150,20 @@ Bulk input is attribute dictionaries, not JSON:API resources:
 Bulk reassignment takes `{portfolio_id: schedule_id}`; reassignment/archive
 accept 1–500 portfolios and require the firm feature. Assigning a schedule can
 restore an archived portfolio. Lists/iterators accept `limit`, `page_limit`.
+
+With performance billing enabled, Addepar returns `attributes.performance_settings`
+on portfolio reads. Set them after creation. The custom modes `CUSTOM_ALWAYS` and
+`CUSTOM_THEN_PRIOR_BILLS` require a date. Omit the date for `PERIOD_START_ALWAYS`
+and `NEXT_PERIOD_THEN_PRIOR_BILLS`. [Addepar billable portfolios](https://developers.addepar.com/docs/billing#update-performance-settings)
+
+The SDK uses PATCH as specified in Addepar's endpoint table and operation
+description. The request example on that page labels the same operation DELETE.
+
+```python
+client.billing.billable_portfolios.update_performance_settings(
+    portfolio_id, "CUSTOM_ALWAYS", custom_start_date="2026-07-01"
+)
+```
 
 ## Payouts
 
@@ -145,12 +194,13 @@ Single writes take attributes; bulk creation takes resource dictionaries with
 all attributes. Recipient PUT omits body `id`; rule PUT includes it. Bulk delete
 helpers take ID lists. Single responses unwrap one-item arrays when needed.
 
-Rule splits contain recipient IDs, not expanded recipient resources:
+Use a numeric recipient ID in each split. With team permissions enabled, the
+caller must be able to view every recipient in the rule, including nested splits.
 
 ```python
 rule = client.billing.payout_rules.create_payout_rule({
     "name": "Advisor split",
-    "splits": [{"recipient": {"id": recipient_id},
+    "splits": [{"recipient": {"id": int(recipient_id)},
                 "distribution_type": "PERCENTAGE", "distribution_amount": 100.0,
                 "children": []}],
 })
@@ -159,3 +209,14 @@ rule = client.billing.payout_rules.create_payout_rule({
 Source: [fees/schedules](../addepy/resources/billing/fees.py),
 [billable portfolios](../addepy/resources/billing/billable_portfolios.py),
 [payouts](../addepy/resources/billing/payouts.py).
+
+## Billing team permissions
+
+When Billing team permissions are enabled, fees, schedules, payout recipients
+and payout rules accept `access_config` in the attributes. For example,
+`{"access_level": "TEAMS", "team_id": 123}` assigns the resource to a team.
+Admins can assign `{"access_level": "VIEW_ALL"}`. Omitting `access_config` or
+passing `None` uses the caller's default on create and preserves the current
+assignment on update. A non-admin on several teams must select a team on create.
+Single-resource GETs expose the assignment. Lists contain the resources the
+caller can view and omit the assignment field. [Fees](https://developers.addepar.com/docs/fee-rules) · [Fee schedules](https://developers.addepar.com/docs/fee-schedules) · [Payout recipients](https://developers.addepar.com/docs/payout-recipients) · [Payout rules](https://developers.addepar.com/docs/payout-rules)

@@ -125,6 +125,9 @@ index and require the optional `dataframe` install extra. Requests send
 `Content-Type: text/plain`, `Accept: application/json`; import options are query
 parameters. Types are uppercased; unknown values are rejected locally.
 
+Supply an `ImportTemplate` as the import type to submit named records or a
+filled workbook. The SDK includes 27 layouts. See [Import templates](import-templates.md).
+
 Accepted types: `ATTRIBUTES`, `BENCHMARKS`, `BENCHMARK_ASSOCIATIONS`,
 `BENCHMARK_PROXIES`, `CONSTITUENT_ATTRIBUTES`, `CONSTITUENTS`, `CONTACTS`,
 `COST_BASIS`, `DELETE_TRANSACTIONS`, `ESTIMATED_RETURNS`, `GROUPS`,

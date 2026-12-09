@@ -14,14 +14,18 @@ statuses still take precedence. This behavior is specific to portfolio jobs;
 transaction jobs retain their status-based lifecycle.
 """
 
-from typing import Any
+import logging
+from collections.abc import Generator
+from typing import Any, TypedDict
 
 import requests
 
 from ...constants import (
     DEFAULT_BACKOFF_FACTOR,
     DEFAULT_INITIAL_WAIT,
+    DEFAULT_LIST_LIMIT,
     DEFAULT_MAX_WAIT,
+    DEFAULT_PAGE_LIMIT,
     DEFAULT_TIMEOUT,
     OutputType,
     PortfolioType,
@@ -34,6 +38,22 @@ from ..job import (
     JobResource,
 )
 from ..query import QueryInput, query_parameters
+
+
+class PortfolioJobFilters(TypedDict, total=False):
+    """Filters for GET /jobs. Timestamps are ISO 8601 strings in UTC."""
+
+    status: str
+    job_id: str | int
+    job_type: str
+    creator: str | int
+    credential_id: str | int
+    view_id: str | int
+    perspective_id: str | int
+    started_after: str
+    started_before: str
+    completed_after: str
+    completed_before: str
 
 
 def _is_portfolio_result(document: Any) -> bool:
@@ -80,6 +100,34 @@ class JobsResource(JobResource):
         if _is_portfolio_result(document):
             return "Completed"
         return super()._status(job_id, document)
+
+    def iter_jobs(
+        self,
+        *,
+        filters: PortfolioJobFilters | None = None,
+        limit: int | None = None,
+        page_limit: int = DEFAULT_PAGE_LIMIT,
+    ) -> Generator[dict[str, Any], None, None]:
+        """Iterate portfolio jobs matching the supplied filter names and values."""
+        params = {f"filter[{key}]": value for key, value in (filters or {}).items()}
+        return self._paginate(
+            self._endpoint, params=params, page_limit=page_limit, max_items=limit
+        )
+
+    def list_jobs(
+        self,
+        *,
+        filters: PortfolioJobFilters | None = None,
+        limit: int = DEFAULT_LIST_LIMIT,
+        page_limit: int = DEFAULT_PAGE_LIMIT,
+    ) -> list[dict[str, Any]]:
+        """Collect up to ``limit`` matching portfolio jobs across pages."""
+        jobs = list(self.iter_jobs(filters=filters, limit=limit, page_limit=page_limit))
+        if len(jobs) == limit:
+            logging.getLogger("addepy").warning(
+                "list_jobs() reached %s items; use iter_jobs() for all jobs.", limit
+            )
+        return jobs
 
     def create_job(
         self,

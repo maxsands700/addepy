@@ -3,7 +3,11 @@
 import logging
 from typing import Any, Dict, Generator, List, Mapping, Optional, Sequence
 
-from ...constants import DEFAULT_LIST_LIMIT, DEFAULT_PAGE_LIMIT
+from ...constants import (
+    DEFAULT_LIST_LIMIT,
+    DEFAULT_PAGE_LIMIT,
+    PerformanceStartDateMode,
+)
 from ..base import BaseResource
 from .fees import _bulk_data, _resource
 
@@ -129,6 +133,45 @@ class BillablePortfoliosResource(BaseResource):
     def get_billable_portfolio(self, portfolio_id: str) -> Dict[str, Any]:
         """Return one billable portfolio resource, including archive state."""
         return self._get(f"/billable_portfolios/{portfolio_id}").json()["data"]
+
+    def update_performance_settings(
+        self,
+        portfolio_id: str,
+        performance_start_date_mode: PerformanceStartDateMode,
+        *,
+        custom_start_date: Optional[str] = None,
+    ) -> None:
+        """Replace performance tracking settings for a performance-enabled firm.
+
+        The two CUSTOM modes require a start date in YYYY-MM-DD format.
+        """
+        requires_date = performance_start_date_mode in (
+            "CUSTOM_ALWAYS",
+            "CUSTOM_THEN_PRIOR_BILLS",
+        )
+        if requires_date and custom_start_date is None:
+            raise ValueError(
+                f"{performance_start_date_mode} requires custom_start_date"
+            )
+        if not requires_date and custom_start_date is not None:
+            raise ValueError(
+                f"{performance_start_date_mode} does not accept custom_start_date"
+            )
+        settings: Dict[str, str] = {
+            "performance_start_date_mode": performance_start_date_mode
+        }
+        if custom_start_date is not None:
+            settings["custom_start_date"] = custom_start_date
+        self._patch(
+            f"/billable_portfolios/{portfolio_id}/performance_settings",
+            json={
+                "data": _resource(
+                    "billable_portfolios",
+                    {"performance_settings": settings},
+                    portfolio_id,
+                )
+            },
+        )
 
     def iter_billable_portfolios(
         self,

@@ -327,9 +327,9 @@ def test_rate_asset_valuation_is_rejected_on_creation_only(bulk):
     "method,args",
     [
         ("create_fee_schedule", ({"name": "Quarterly"}, [])),
-        ("replace_fee_schedule", ("1", {"name": "Quarterly"}, [])),
         ("add_fees", ("1", [])),
         ("replace_fees", ("1", [])),
+        ("remove_fees", ("1", [])),
     ],
 )
 def test_schedule_single_mutations_require_fees(method, args):
@@ -342,7 +342,7 @@ def test_schedule_single_mutations_require_fees(method, args):
 @pytest.mark.parametrize("method", ["create_fee_schedules", "replace_fee_schedules"])
 @pytest.mark.parametrize(
     "relationships",
-    [None, {}, {"fees": {"data": []}}, {"fees": {"data": [{"type": "fees"}]}}],
+    [None, {}, {"fees": {"data": [{"type": "fees"}]}}],
 )
 def test_schedule_bulk_mutations_require_fee_associations(method, relationships):
     client = FakeClient()
@@ -375,3 +375,70 @@ def test_bulk_schedules_preserve_unknown_fields_and_caller_inputs(method, http):
         client.calls[0][2]["json"]["data"][0]["attributes"] == before[0]["attributes"]
     )
     assert resources == before
+
+
+def test_hidden_fee_schedule_can_be_replaced_with_empty_visible_selection():
+    resource = {
+        "id": "7",
+        "attributes": {"name": "Updated"},
+        "relationships": {"fees": {"data": []}},
+    }
+    client = FakeClient({"data": [{"id": "7"}]}, {"data": [{"id": "7"}]})
+    schedules = FeeSchedulesResource(client)
+    schedules.replace_fee_schedule("7", resource["attributes"], [])
+    schedules.replace_fee_schedules([resource])
+    expected = {"type": "fee_schedules", **resource}
+    assert client.calls[0][2]["json"] == {"data": expected}
+    assert client.calls[1][2]["json"] == {"data": [expected]}
+    with pytest.raises(ValueError, match="at least one fee"):
+        schedules.create_fee_schedules([resource])
+    assert len(client.calls) == 2
+
+
+@pytest.mark.parametrize(
+    "mode,date",
+    [
+        ("PERIOD_START_ALWAYS", None),
+        ("NEXT_PERIOD_THEN_PRIOR_BILLS", None),
+        ("CUSTOM_ALWAYS", "2026-10-12"),
+        ("CUSTOM_THEN_PRIOR_BILLS", "2026-10-12"),
+    ],
+)
+def test_performance_settings_patch_replaces_settings(mode, date):
+    client = FakeClient()
+    api = BillablePortfoliosResource(client)
+    assert api.update_performance_settings("12", mode, custom_start_date=date) is None
+    settings = {"performance_start_date_mode": mode}
+    if date is not None:
+        settings["custom_start_date"] = date
+    assert client.calls == [
+        (
+            "PATCH",
+            "/billable_portfolios/12/performance_settings",
+            {
+                "json": {
+                    "data": {
+                        "id": "12",
+                        "type": "billable_portfolios",
+                        "attributes": {"performance_settings": settings},
+                    }
+                }
+            },
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    "mode,date",
+    [
+        ("PERIOD_START_ALWAYS", "2026-10-12"),
+        ("CUSTOM_THEN_PRIOR_BILLS", None),
+    ],
+)
+def test_performance_settings_reject_inconsistent_dates(mode, date):
+    client = FakeClient()
+    with pytest.raises(ValueError, match="custom_start_date"):
+        BillablePortfoliosResource(client).update_performance_settings(
+            "12", mode, custom_start_date=date
+        )
+    assert client.calls == []
