@@ -1,302 +1,282 @@
-"""Audit resource for the Addepar API."""
+"""Audit trail queries and individual entry lookups."""
 
-import logging
-from typing import Any, Dict, List, Optional
+from collections.abc import Iterator
+from datetime import date, timedelta
+import re
+from typing import Any, get_args
+import warnings
 
 from ...constants import (
     AuditAction,
     AuditObjectType,
     AuditUserType,
+    DEFAULT_CONTENT_TYPE,
     DEFAULT_PAGE_LIMIT,
 )
+from ...exceptions import ProtocolError
 from ..base import BaseResource
 
-logger = logging.getLogger("addepy")
+# Keep the discoverable sets in sync with the public type hints.
+AUDIT_ACTIONS = set(get_args(AuditAction))
+AUDIT_OBJECT_TYPES = set(get_args(AuditObjectType))
+AUDIT_USER_TYPES = set(get_args(AuditUserType))
+_DEFAULT_AUDIT_PAGE_SIZE = 5000
 
-# Valid object types for audit queries
-AUDIT_OBJECT_TYPES = {"login_attempt", "attribute", "transaction", "permission"}
 
-# Valid user types
-AUDIT_USER_TYPES = {"firmusers", "addeparusers", "anyone", "custom"}
+def _date_windows(
+    start_date: str | None, end_date: str | None, window_days: int
+) -> Iterator[tuple[str | None, str | None]]:
+    """Split inclusive calendar dates, preserving server defaults and exact timestamps."""
+    pattern = r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
+    if (
+        start_date is None
+        or end_date is None
+        or not re.fullmatch(pattern, start_date)
+        or not re.fullmatch(pattern, end_date)
+    ):
+        yield start_date, end_date
+        return
 
-# Valid actions (for attribute, transaction, permission queries)
-AUDIT_ACTIONS = {"Add", "Modify", "Remove"}
+    first = date.fromisoformat(start_date)
+    last = date.fromisoformat(end_date)
+    if first > last:
+        raise ValueError("start_date must be on or before end_date")
+    while True:
+        window_end = first + timedelta(days=min(window_days - 1, (last - first).days))
+        yield first.isoformat(), window_end.isoformat()
+        if window_end == last:
+            return
+        first = window_end + timedelta(days=1)
 
 
 class AuditResource(BaseResource):
-    """
-    Resource for Addepar Audit API.
+    """Read audit entries. Report history and portal alert history are available in the app.
 
-    Audit logs track changes to attribute values, transactions,
-    and user roles/permissions. Report history is available only in the
-    application. Each entry represents an addition, modification, or deletion.
-
-    Omit both dates to use the API's current-day default, or provide one
-    date to use that date for both bounds. Timestamp ranges require both dates.
-
-    Methods:
-        - get_audit_entry() - Get a specific audit log entry by ID
-        - query_login_attempts() - Query login attempts
-        - query_attribute_changes() - Query attribute value changes
-        - query_transaction_changes() - Query transaction/snapshot/valuation changes
-        - query_permission_changes() - Query role/permission changes
+    Addepar documents login_attempt, attribute, transaction, and permission.
+    The other 22 AuditObjectType values were accepted in one firm's live tests.
     """
 
-    def _query_audit_logs(
+    def get_audit_entry(self, entry_id: str) -> dict[str, Any]:
+        """Get an individual audit entry by its opaque ID."""
+        return self._get(f"/audit_trail/{entry_id}").json().get("data", {})
+
+    def _window_pages(
+        self, attributes: dict[str, Any], page_size: int
+    ) -> Iterator[dict[str, Any]]:
+        body = {"data": {"type": "audit_trail", "attributes": attributes}}
+        seen_links: set[str] = set()
+        page_number = 0
+        while True:
+            response = self._post(
+                "/audit_trail",
+                json=body,
+                params={"page[number]": page_number, "page[size]": page_size},
+                headers={"Accept": DEFAULT_CONTENT_TYPE},
+                retry=True,  # Audit POSTs only read records.
+            )
+            try:
+                document = response.json()
+            except ValueError as exc:
+                raise ProtocolError("Expected a JSON:API audit page", response) from exc
+            if not isinstance(document, dict) or "data" not in document:
+                raise ProtocolError("Expected an audit page containing data", response)
+            yield document
+
+            links = document.get("links")
+            if links is None:
+                return
+            if not isinstance(links, dict):
+                raise ProtocolError("Expected an audit links object", response)
+            next_link = links.get("next")
+            if next_link is None:
+                return
+            if isinstance(next_link, dict):
+                next_link = next_link.get("href")
+            if not isinstance(next_link, str) or not next_link:
+                raise ProtocolError("Expected an audit next page link", response)
+            if next_link in seen_links:
+                raise ProtocolError(
+                    "Audit pagination returned a repeated next page", response
+                )
+            seen_links.add(next_link)
+            page_number += 1
+
+    def iter_audit_logs(
         self,
-        object_type: AuditObjectType,
-        start_date: Optional[str] = None,
-        end_date: Optional[str] = None,
+        object_type: AuditObjectType | str,
+        start_date: str | None = None,
+        end_date: str | None = None,
         *,
-        actions: Optional[List[AuditAction]] = None,
-        user_type: Optional[AuditUserType] = None,
-        users: Optional[List[str]] = None,
-        page_limit: int = DEFAULT_PAGE_LIMIT,
-    ) -> List[Dict[str, Any]]:
+        actions: list[AuditAction] | None = None,
+        user_type: AuditUserType | None = None,
+        users: list[str] | None = None,
+        page_size: int = _DEFAULT_AUDIT_PAGE_SIZE,
+        window_days: int = 1,
+    ) -> Iterator[dict[str, Any]]:
+        """Yield audit entries, fetching subsequent pages and windows on demand.
+
+        The server accepts case-insensitive object types. Complete YYYY-MM-DD
+        ranges are inclusive and split into windows from the earliest date.
+        Omitted bounds and timezone-qualified timestamps pass through unchanged.
+        Duplicate IDs yield only their first entry and trigger a RuntimeWarning
+        once per query because the server may also have skipped other entries.
         """
-        Internal method to query audit logs with pagination.
-
-        Args:
-            object_type: Type of audit log (login_attempt, attribute, transaction, permission).
-            start_date: Start date (YYYY-MM-DD or ISO 8601 with timezone).
-            end_date: End date (YYYY-MM-DD or ISO 8601 with timezone).
-            actions: Filter by action types (Add, Modify, Remove).
-            user_type: Who to include (firmusers, addeparusers, anyone, custom).
-            users: List of user IDs (when user_type="custom").
-            page_limit: Results per page (default: 500, max: 2000).
-
-        Returns:
-            List of audit log entries.
-        """
-        attributes: Dict[str, Any] = {"object_type": object_type}
-
-        if start_date is not None:
-            attributes["start_date"] = start_date
-        if end_date is not None:
-            attributes["end_date"] = end_date
-
+        for name, value in (("window_days", window_days), ("page_size", page_size)):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise ValueError(f"{name} must be a positive integer")
+        filters: dict[str, Any] = {"object_type": object_type}
         if actions is not None:
-            attributes["actions"] = actions
+            if isinstance(actions, str) or any(
+                not isinstance(action, str) or action not in AUDIT_ACTIONS
+                for action in actions
+            ):
+                raise ValueError("actions must contain only Add, Modify, or Remove")
+            filters["actions"] = list(actions)
         if user_type is not None:
-            attributes["user_type"] = user_type
+            filters["user_type"] = user_type
         if users is not None:
-            attributes["users"] = users
+            filters["users"] = list(users)
 
-        payload = {
-            "data": {
-                "type": "audit_trail",
-                "attributes": attributes,
-            }
-        }
+        seen_ids: set[str] = set()
+        warned = False
+        for start, end in _date_windows(start_date, end_date, window_days):
+            attributes = filters.copy()
+            if start is not None:
+                attributes["start_date"] = start
+            if end is not None:
+                attributes["end_date"] = end
+            pages = self._window_pages(attributes, page_size)
+            for entry in self._items(pages, max_items=None):
+                entry_id = entry.get("id")
+                if entry_id in seen_ids:
+                    if not warned:
+                        warnings.warn(
+                            f"Duplicate audit entry ID for {object_type!r} in window "
+                            f"{start or '(server default)'} to {end or '(server default)'}. "
+                            "Addepar may also have skipped entries in this query.",
+                            RuntimeWarning,
+                            stacklevel=2,
+                        )
+                        warned = True
+                    continue
+                if entry_id is not None:
+                    seen_ids.add(entry_id)
+                yield entry
 
-        # Initial POST request
-        params = {"page[limit]": page_limit}
-        response = self._post("/audit_trail", json=payload, params=params)
-        pages = self._iter_pages(
-            "/audit_trail", params=params, initial_response=response
+    def query_audit_logs(
+        self,
+        object_type: AuditObjectType | str,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        *,
+        actions: list[AuditAction] | None = None,
+        user_type: AuditUserType | None = None,
+        users: list[str] | None = None,
+        page_size: int = _DEFAULT_AUDIT_PAGE_SIZE,
+        window_days: int = 1,
+    ) -> list[dict[str, Any]]:
+        """Collect all entries from iter_audit_logs into a list."""
+        return list(
+            self.iter_audit_logs(
+                object_type,
+                start_date,
+                end_date,
+                actions=actions,
+                user_type=user_type,
+                users=users,
+                page_size=page_size,
+                window_days=window_days,
+            )
         )
-        return list(self._items(pages, max_items=None))
-
-    # =========================================================================
-    # Public Methods
-    # =========================================================================
-
-    def get_audit_entry(self, entry_id: str) -> Dict[str, Any]:
-        """
-        Get a specific audit log entry by ID.
-
-        Args:
-            entry_id: The ID of the audit log entry.
-
-        Returns:
-            The audit log entry resource object.
-        """
-        response = self._get(f"/audit_trail/{entry_id}")
-        data = response.json()
-        entry = data.get("data", {})
-        logger.debug(f"Retrieved audit entry {entry_id}")
-        return entry
 
     def query_login_attempts(
         self,
-        start_date: Optional[str] = None,
-        end_date: Optional[str] = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
         *,
-        actions: Optional[List[AuditAction]] = None,
-        user_type: Optional[AuditUserType] = None,
-        users: Optional[List[str]] = None,
+        actions: list[AuditAction] | None = None,
+        user_type: AuditUserType | None = None,
+        users: list[str] | None = None,
         page_limit: int = DEFAULT_PAGE_LIMIT,
-    ) -> List[Dict[str, Any]]:
-        """
-        Query login attempts.
-
-        Retrieves a list of attempts by users to sign into the application,
-        Help Center, or Client Portal using Addepar credentials, SSO,
-        or two-factor authentication.
-
-        Args:
-            start_date: Start date (YYYY-MM-DD or ISO 8601 with timezone).
-            end_date: End date (YYYY-MM-DD or ISO 8601 with timezone).
-            actions: Optional action filter; login attempts support "Add".
-            user_type: Who to include (firmusers, addeparusers, anyone, custom).
-            users: List of user IDs (when user_type="custom").
-            page_limit: Results per page (default: 500, max: 2000).
-
-        Returns:
-            List of login attempt audit entries.
-
-        Example:
-            attempts = client.admin.audit.query_login_attempts(
-                start_date="2021-03-26",
-                end_date="2021-03-30"
-            )
-        """
-        results = self._query_audit_logs(
-            object_type="login_attempt",
-            start_date=start_date,
-            end_date=end_date,
+        window_days: int = 1,
+    ) -> list[dict[str, Any]]:
+        """Collect login attempts. page_limit sets the requested page size."""
+        return self.query_audit_logs(
+            "login_attempt",
+            start_date,
+            end_date,
             actions=actions,
             user_type=user_type,
             users=users,
-            page_limit=page_limit,
+            page_size=page_limit,
+            window_days=window_days,
         )
-        logger.debug(f"Queried {len(results)} login attempts")
-        return results
 
     def query_attribute_changes(
         self,
-        start_date: Optional[str] = None,
-        end_date: Optional[str] = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
         *,
-        actions: Optional[List[AuditAction]] = None,
-        user_type: Optional[AuditUserType] = None,
-        users: Optional[List[str]] = None,
+        actions: list[AuditAction] | None = None,
+        user_type: AuditUserType | None = None,
+        users: list[str] | None = None,
         page_limit: int = DEFAULT_PAGE_LIMIT,
-    ) -> List[Dict[str, Any]]:
-        """
-        Query attribute value changes.
-
-        Retrieves a list of user changes to attribute values applied at
-        the asset- and position-level.
-
-        Args:
-            start_date: Start date (YYYY-MM-DD or ISO 8601 with timezone).
-            end_date: End date (YYYY-MM-DD or ISO 8601 with timezone).
-            actions: Filter by action types ("Add", "Modify", "Remove").
-            user_type: Who to include (firmusers, addeparusers, anyone, custom).
-            users: List of user IDs (when user_type="custom").
-            page_limit: Results per page (default: 500, max: 2000).
-
-        Returns:
-            List of attribute change audit entries.
-
-        Example:
-            changes = client.admin.audit.query_attribute_changes(
-                start_date="2021-02-01",
-                end_date="2021-02-28",
-                actions=["Add", "Modify"]
-            )
-        """
-        results = self._query_audit_logs(
-            object_type="attribute",
-            start_date=start_date,
-            end_date=end_date,
+        window_days: int = 1,
+    ) -> list[dict[str, Any]]:
+        """Collect attribute value changes. page_limit sets the requested page size."""
+        return self.query_audit_logs(
+            "attribute",
+            start_date,
+            end_date,
             actions=actions,
             user_type=user_type,
             users=users,
-            page_limit=page_limit,
+            page_size=page_limit,
+            window_days=window_days,
         )
-        logger.debug(f"Queried {len(results)} attribute changes")
-        return results
 
     def query_transaction_changes(
         self,
-        start_date: Optional[str] = None,
-        end_date: Optional[str] = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
         *,
-        actions: Optional[List[AuditAction]] = None,
-        user_type: Optional[AuditUserType] = None,
-        users: Optional[List[str]] = None,
+        actions: list[AuditAction] | None = None,
+        user_type: AuditUserType | None = None,
+        users: list[str] | None = None,
         page_limit: int = DEFAULT_PAGE_LIMIT,
-    ) -> List[Dict[str, Any]]:
-        """
-        Query transaction, snapshot, and valuation changes.
-
-        Retrieves a list of user changes to transactions, snapshots,
-        and valuations.
-
-        Args:
-            start_date: Start date (YYYY-MM-DD or ISO 8601 with timezone).
-            end_date: End date (YYYY-MM-DD or ISO 8601 with timezone).
-            actions: Filter by action types ("Add", "Modify", "Remove").
-            user_type: Who to include (firmusers, addeparusers, anyone, custom).
-            users: List of user IDs (when user_type="custom").
-            page_limit: Results per page (default: 500, max: 2000).
-
-        Returns:
-            List of transaction/snapshot/valuation change audit entries.
-
-        Example:
-            changes = client.admin.audit.query_transaction_changes(
-                start_date="2021-03-15",
-                end_date="2021-04-30",
-                actions=["Modify"]
-            )
-        """
-        results = self._query_audit_logs(
-            object_type="transaction",
-            start_date=start_date,
-            end_date=end_date,
+        window_days: int = 1,
+    ) -> list[dict[str, Any]]:
+        """Collect transaction, snapshot, and valuation changes. page_limit sets the requested page size."""
+        return self.query_audit_logs(
+            "transaction",
+            start_date,
+            end_date,
             actions=actions,
             user_type=user_type,
             users=users,
-            page_limit=page_limit,
+            page_size=page_limit,
+            window_days=window_days,
         )
-        logger.debug(f"Queried {len(results)} transaction changes")
-        return results
 
     def query_permission_changes(
         self,
-        start_date: Optional[str] = None,
-        end_date: Optional[str] = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
         *,
-        actions: Optional[List[AuditAction]] = None,
-        user_type: Optional[AuditUserType] = None,
-        users: Optional[List[str]] = None,
+        actions: list[AuditAction] | None = None,
+        user_type: AuditUserType | None = None,
+        users: list[str] | None = None,
         page_limit: int = DEFAULT_PAGE_LIMIT,
-    ) -> List[Dict[str, Any]]:
-        """
-        Query role and permission changes.
-
-        Retrieves a list of user changes to roles and user permissions.
-
-        Args:
-            start_date: Start date (YYYY-MM-DD or ISO 8601 with timezone).
-            end_date: End date (YYYY-MM-DD or ISO 8601 with timezone).
-            actions: Filter by action types ("Add", "Modify", "Remove").
-            user_type: Who to include (firmusers, addeparusers, anyone, custom).
-            users: List of user IDs (when user_type="custom").
-            page_limit: Results per page (default: 500, max: 2000).
-
-        Returns:
-            List of permission change audit entries.
-
-        Example:
-            changes = client.admin.audit.query_permission_changes(
-                start_date="2021-03-15",
-                end_date="2021-03-30",
-                user_type="custom",
-                users=["627858", "826728"]
-            )
-        """
-        results = self._query_audit_logs(
-            object_type="permission",
-            start_date=start_date,
-            end_date=end_date,
+        window_days: int = 1,
+    ) -> list[dict[str, Any]]:
+        """Collect permission changes. page_limit sets the requested page size."""
+        return self.query_audit_logs(
+            "permission",
+            start_date,
+            end_date,
             actions=actions,
             user_type=user_type,
             users=users,
-            page_limit=page_limit,
+            page_size=page_limit,
+            window_days=window_days,
         )
-        logger.debug(f"Queried {len(results)} permission changes")
-        return results

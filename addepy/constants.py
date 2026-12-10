@@ -148,8 +148,37 @@ PortalPublishing = Literal["do_not_publish", "use_contact_preference", "publish"
 # Contact notification scope
 ContactNotification = Literal["do_not_notify", "use_contact_preference", "notify"]
 
-# Audit object types
-AuditObjectType = Literal["login_attempt", "attribute", "transaction", "permission"]
+# Audit object types accepted by POST /audit_trail.
+AuditObjectType = Literal[
+    # Documented in Addepar's Audit guide.
+    "login_attempt",
+    "attribute",
+    "transaction",
+    "permission",
+    # Additional types observed in one firm's API on 2026-12-09.
+    "benchmark",
+    "benchmark_association",
+    "benchmark_proxy",
+    "billable_portfolio",
+    "blended_benchmark_composition",
+    "contact",
+    "conversation",
+    "estimated_return",
+    "fee_rule",
+    "fee_schedule",
+    "group",
+    "imported_benchmark_data",
+    "message",
+    "navigator",
+    "payout_recipient",
+    "payout_rule",
+    "portfolio_view",
+    "position",
+    "role",
+    "snapshot",
+    "target_allocations",
+    "view_set",
+]
 
 # Audit user types
 AuditUserType = Literal["firmusers", "addeparusers", "anyone", "custom"]

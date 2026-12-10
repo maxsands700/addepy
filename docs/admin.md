@@ -9,20 +9,120 @@ See [client conventions](client.md) for pagination, errors, and downloads.
 
 ## Audit — `audit`
 
-| Method | HTTP endpoint | Returns |
-| --- | --- | --- |
-| `get_audit_entry(id)` | GET `/audit_trail/{id}` | Resource |
-| `query_login_attempts(start_date=None, end_date=None, ...)` | POST `/audit_trail`, `object_type="login_attempt"` | List, all pages |
-| `query_attribute_changes(start_date=None, end_date=None, ...)` | POST `/audit_trail`, `object_type="attribute"` | List, all pages |
-| `query_transaction_changes(start_date=None, end_date=None, ...)` | POST `/audit_trail`, `object_type="transaction"` | List, all pages |
-| `query_permission_changes(start_date=None, end_date=None, ...)` | POST `/audit_trail`, `object_type="permission"` | List, all pages |
+Use `iter_audit_logs` to stream audit entries or `query_audit_logs` to collect
+them into a list. Both return the original JSON:API resources.
 
-All queries accept `actions`, `user_type`, `users`, `page_limit=500`.
-Actions: `["Add", "Modify", "Remove"]`; login attempts support `Add`. User types:
-`firmusers`, `addeparusers`, `anyone`, `custom`; supply `users=[id, ...]` for
-`custom`. Dates accept `YYYY-MM-DD` or timezone-qualified timestamps. Omitted
-dates use server defaults: neither means today; one date supplies both bounds.
-Report-change history has no API wrapper because the API does not expose it.
+```python
+audit = client.admin.audit
+for entry in audit.iter_audit_logs("group", "2026-11-01", "2026-11-30", actions=["Modify"]):
+    event = entry["attributes"]
+    print(entry["id"], event["timestamp"], event["action"])
+```
+
+| Method | Object type | Page size option | Returns |
+| --- | --- | --- | --- |
+| `iter_audit_logs(object_type, start_date=None, end_date=None, ...)` | Caller supplies | `page_size=5000` | Iterator |
+| `query_audit_logs(object_type, start_date=None, end_date=None, ...)` | Caller supplies | `page_size=5000` | List |
+| `query_login_attempts(start_date=None, end_date=None, ...)` | `login_attempt` | `page_limit=500` | List |
+| `query_attribute_changes(start_date=None, end_date=None, ...)` | `attribute` | `page_limit=500` | List |
+| `query_transaction_changes(start_date=None, end_date=None, ...)` | `transaction` | `page_limit=500` | List |
+| `query_permission_changes(start_date=None, end_date=None, ...)` | `permission` | `page_limit=500` | List |
+
+Fetch a known entry with `get_audit_entry(entry_id)` (GET `/audit_trail/{id}`).
+The detail endpoint returns the same fields as the list entry.
+
+All query methods accept `actions`, `user_type`, `users`, and `window_days`.
+The SDK validates the action filter against `Add`, `Modify`, and `Remove`.
+Login attempts support `Add`. Returned events have more specific action names,
+such as `add_position`.
+Supply `user_type="custom"` with `users=[user_id, ...]` to select users. The
+other user types are `firmusers`, `addeparusers`, and `anyone`. To find a
+particular entity or position, filter the returned events locally.
+
+### Date ranges and pagination
+
+Two calendar dates (`YYYY-MM-DD`) define an inclusive UTC date range. By default
+the SDK queries one calendar day at a time, earliest day first, and yields events
+in the order Addepar returns them within each window. Increase `window_days` to
+use fewer, longer windows. The SDK forwards timestamp bounds and incomplete bounds in a single
+window. Supply both bounds for timezone-qualified timestamps. With no dates,
+Addepar defaults to today. A single calendar date selects that day.
+
+For each window, the SDK sends POST `/audit_trail` with the same filters on
+every page, starting at `page[number]=0`. It sends the requested size as
+`page[size]` and stops when `links.next` is absent or null. Each read-only POST uses
+the configured retry policy and requests `application/vnd.api+json`. The page
+size controls one response. A query can return more entries than the requested
+page size.
+
+In a live test, an 11-year query missed entries and repeated IDs across page
+boundaries when many events shared a timestamp. Daily windows reduce this risk.
+The SDK keeps the first row for each ID across the query. The iterator retains
+the IDs it has seen so it can detect duplicates across pages and windows. Its
+first duplicate triggers a `RuntimeWarning` identifying the affected window.
+Rerun those dates with a narrower window when possible.
+Completeness remains unverified even for a single day or a result with distinct IDs.
+
+### Object types
+
+The public guide describes four types. A read-only test at one firm on
+2026-12-09 found 22 additional accepted names. Those names and fields may change
+without notice. The API accepted names case-insensitively. The SDK passes
+additional strings through to Addepar. The observations below describe entries
+returned at that firm. “No rows observed”
+means the API accepted the type but the test yielded no field examples.
+The app is the only known source for report history and Client Portal alert history.
+[Addepar Audit guide](https://developers.addepar.com/docs/audit)
+
+| `object_type` | Documented by Addepar | Fields observed |
+| --- | --- | --- |
+| `login_attempt` | Yes | `status`. Login attempts omit `old_value` and `new_value`. |
+| `attribute` | Yes | `object_id`, `attribute_name`, entity type/name and before/after `value`. Position attributes also include owner and owned entity IDs, names, and types. |
+| `transaction` | Yes | Transaction entries include `transaction_id`, `vendor_id`, `type`, and `is_reversal`. Before/after objects can contain entities, date, values, units, currency, and `position_id`. Also returns snapshot and valuation events. |
+| `permission` | Yes | User identifiers, email, name and before/after permission flags. |
+| `snapshot` | No | Snapshot and valuation events overlap the `transaction` result. Look inside the before/after objects for `position_id` and `entities.owner_id` / `entities.owned_id`. |
+| `position` | No | Empty before/after objects. Entries lack a position or entity identifier. See the linking procedure below. |
+| `role` | No | Role changes include `role_id` and permission details. |
+| `benchmark` | No | `benchmark_id` and, on adds, `benchmark_type`. Values can include `display_name`, `composition_id`, `rebalance_interval`, `compounded`, and `fixed_return`. |
+| `imported_benchmark_data` | No | `benchmark_id`, `date`, and before/after `daily_return`. |
+| `blended_benchmark_composition` | No | Blended and component benchmark IDs and names, with before/after `percent`. |
+| `benchmark_association` | No | Association, strategy, benchmark and attribute IDs, `aspect_changed`, and priority or attribute-value changes. |
+| `benchmark_proxy` | No | No rows observed. |
+| `estimated_return` | No | No rows observed. |
+| `group` | No | Adds include `group_id`. Modify entries omit it. Values can include `name`, `display_name`, `nested_group_ids` and `member_ids` encoded as a string such as `"[101, 102]"`. |
+| `fee_rule` | No | `fee_id`, `name`, `fee_structure`, and fee settings in the event attributes. `old_value` was empty. |
+| `fee_schedule` | No | Some entries include `fee_schedule_id`, `name`, `fees`, and billing settings. Both value objects were empty. |
+| `navigator` | No | No rows observed. |
+| `target_allocations` | No | Use the plural spelling. Actions include `add_Target Allocation` and `add_Model`. Fields include `object_id`, allocation and model names, `entity_or_group_id`, and before/after `allocation`. |
+| `billable_portfolio` | No | Most entries included portfolio, entity and schedule IDs, names, and status. Both value objects were empty. |
+| `payout_rule` | No | No rows observed. |
+| `payout_recipient` | No | No rows observed. |
+| `portfolio_view` | No | No rows observed. Its correspondence to the app’s Client Portal views category is unconfirmed. |
+| `view_set` | No | Changes include before/after `contact_ids`. Entries omit the view set ID. |
+| `contact` | No | Contact actions with empty before/after objects and no contact ID. |
+| `message` | No | No rows observed. |
+| `conversation` | No | No rows observed. |
+
+Read event fields from `entry["attributes"]`. System entries can have
+`performed_by_user_id="0"` and an empty `source`. Other observed sources
+include `Manual`, `In App Import`, `Import` and `v1 API`. Fee setting keys can
+contain punctuation, such as `use_the_portfolio's_total_billable_asset_value`
+and `min/max_fee_proration_enabled`. Use the exact key for dictionary access.
+Timestamps can contain nine fractional digits. Keep the original string when
+matching events because Python `datetime` stores only microseconds.
+
+### Linking a position event to its owner and owned entity
+
+1. Query `position` and `attribute` for the same dates. For `add_position` and
+   `remove_position`, look for position attribute rows named `Position name` or
+   `Position display name`.
+2. Match the full timestamp string and `performed_by_user_id`. Inspect the
+   matching attribute rows for `owner_id`, `owned_id`, `owner_name`, and
+   `owned_name`.
+3. Treat the owner/owned pair as a candidate only when there is one position
+   event and one distinct pair for that timestamp and user. Leave ambiguous or
+   unmatched events unresolved. In the sample, the method matched 69 adds and
+   one removal in one week. No companion rows were observed for `modify_position`.
 
 ## Client Portal — `client_portal`
 

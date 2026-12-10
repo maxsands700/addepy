@@ -2,10 +2,12 @@
 
 from copy import deepcopy
 import json
+from typing import get_args
 
 import pytest
 import requests
 
+from addepy.constants import AuditObjectType
 from addepy.exceptions import ProtocolError
 from addepy.resources.admin.audit import AuditResource
 from addepy.resources.admin.files import FilesResource
@@ -25,6 +27,18 @@ class FakeClient:
         return response
 
 
+def test_known_audit_types_cover_the_public_guide_and_live_firm_observations():
+    known = set(get_args(AuditObjectType))
+    assert {
+        "login_attempt", "attribute", "transaction", "permission", "snapshot",
+        "position", "role", "benchmark", "imported_benchmark_data",
+        "blended_benchmark_composition", "benchmark_association", "benchmark_proxy",
+        "estimated_return", "group", "fee_rule", "fee_schedule", "navigator",
+        "target_allocations", "billable_portfolio", "payout_rule", "payout_recipient",
+        "portfolio_view", "view_set", "contact", "message", "conversation",
+    } <= known
+
+
 @pytest.mark.parametrize(
     "method,kind",
     [
@@ -41,7 +55,9 @@ class FakeClient:
 def test_audit_leaves_missing_date_defaults_to_server(method, kind, dates):
     client = FakeClient({"data": []})
     assert getattr(AuditResource(client), method)(**dates) == []
+    assert len(client.calls) == 1
     assert client.calls[0][:2] == ("POST", "/audit_trail")
+    assert client.calls[0][2]["params"] == {"page[number]": 0, "page[size]": 500}
     assert client.calls[0][2]["json"] == {
         "data": {"type": "audit_trail", "attributes": {"object_type": kind, **dates}}
     }
@@ -62,18 +78,99 @@ def test_login_action_filter_is_sent_with_user_filters(actions):
     }
 
 
+def test_audit_windows_cover_requested_calendar_dates_without_overlap():
+    client = FakeClient({"data": []}, {"data": []}, {"data": []})
+    assert (
+        AuditResource(client).query_audit_logs(
+            "target_allocations",
+            "2024-02-27",
+            "2024-03-02",
+            window_days=2,
+            user_type="anyone",
+            actions=["Add", "Modify", "Remove"],
+        )
+        == []
+    )
+    intervals = [
+        ("2024-02-27", "2024-02-28"),
+        ("2024-02-29", "2024-03-01"),
+        ("2024-03-02", "2024-03-02"),
+    ]
+    assert len(client.calls) == len(intervals)
+    for (method, path, kwargs), (start, end) in zip(client.calls, intervals):
+        assert (method, path) == ("POST", "/audit_trail")
+        assert kwargs["params"] == {"page[number]": 0, "page[size]": 5000}
+        assert kwargs["json"]["data"]["attributes"] == {
+            "object_type": "target_allocations",
+            "start_date": start,
+            "end_date": end,
+            "user_type": "anyone",
+            "actions": ["Add", "Modify", "Remove"],
+        }
+
+
+@pytest.mark.parametrize(
+    "dates",
+    [
+        {
+            "start_date": "2026-09-02T11:31:11.123456789Z",
+            "end_date": "2026-09-08T16:00:00+04:00",
+        },
+        {"start_date": "2026-09-02", "end_date": "2026-09-08T00:00:00Z"},
+        {"end_date": "2026-09-08T16:00:00+04:00"},
+    ],
+)
+def test_generic_audit_preserves_timestamp_precision_offsets_and_omissions(dates):
+    row = {
+        "id": "event",
+        "type": "audit_trail",
+        "attributes": {
+            "timestamp": "2026-09-08T12:00:00.525216977Z",
+            "old_value": {},
+            "future_key": [],
+        },
+    }
+    client = FakeClient({"data": [row]})
+    assert AuditResource(client).query_audit_logs("fee_rule", **dates) == [row]
+    assert len(client.calls) == 1
+    assert client.calls[0][2]["json"]["data"]["attributes"] == {
+        "object_type": "fee_rule",
+        **dates,
+    }
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"actions": ["Add", "add_position"]},
+        {"page_size": 0},
+        {"page_size": -1},
+        {"window_days": 0},
+        {"window_days": -1},
+    ],
+)
+def test_audit_rejects_invalid_query_options_before_any_request(options):
+    client = FakeClient()
+    with pytest.raises(ValueError):
+        AuditResource(client).query_audit_logs("position", **options)
+    assert client.calls == []
+
+
 def test_file_item_supports_documented_filters_and_preserves_resource_fields():
     item = {"id": "123", "type": "files", "attributes": {"future_attribute": False}}
     client = FakeClient({"data": item})
-    assert FilesResource(client).get_file(
-        "123",
-        created_after="2026-10-01",
-        created_before="2026-10-02",
-        entity_id="1",
-        group_id="2",
-        included_objects="FILES_AND_FOLDERS",
-        parent_folder_id="0",
-    ) == item
+    assert (
+        FilesResource(client).get_file(
+            "123",
+            created_after="2026-10-01",
+            created_before="2026-10-02",
+            entity_id="1",
+            group_id="2",
+            included_objects="FILES_AND_FOLDERS",
+            parent_folder_id="0",
+        )
+        == item
+    )
     assert client.calls == [
         (
             "GET",

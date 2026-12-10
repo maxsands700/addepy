@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.1.0] - 2026-12-10
+
+- Added `client.admin.audit.iter_audit_logs` and `query_audit_logs` for any audit
+  object type, with type hints for the four documented names and 22 more accepted
+  in a live firm test. [Audit guide](docs/admin.md#audit--audit)
+- Fixed audit pagination for all query helpers. The SDK now repeats the POST
+  with zero-based page numbers and the requested page size. Calendar-date
+  ranges use daily windows by default. Queries deduplicate by entry ID and
+  issue a `RuntimeWarning` on duplicates because the server may also skip rows.
+
 ## [2.0.0] - 2026-12-09
 
 Compared the 2026-10-29 documentation snapshot with the Addepar index on
